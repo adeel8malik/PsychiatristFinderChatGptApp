@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Psychiatrist Finder – Booking</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      body {
+        margin: 0;
+        padding: 20px;
+        background: transparent;
+        color: inherit;
+      }
+
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        display: grid;
+        gap: 20px;
+      }
+
+      header {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: 96px 1fr;
+        align-items: center;
+      }
+
+      header img {
+        width: 96px;
+        height: 96px;
+        border-radius: 18px;
+        object-fit: cover;
+      }
+
+      header h1 {
+        margin: 0;
+        font-size: 22px;
+      }
+
+      .meta {
+        margin: 6px 0 0;
+        font-size: 14px;
+        color: color-mix(in srgb, currentColor 65%, transparent);
+      }
+
+      .badge-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .badge {
+        padding: 4px 10px;
+        font-size: 12px;
+        border-radius: 999px;
+        background: color-mix(in srgb, currentColor 12%, transparent);
+      }
+
+      section {
+        border-radius: 18px;
+        border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+        padding: 18px;
+      }
+
+      section h2 {
+        margin: 0 0 12px;
+        font-size: 18px;
+      }
+
+      .bio {
+        font-size: 14px;
+        line-height: 1.5;
+        color: color-mix(in srgb, currentColor 75%, transparent);
+        white-space: pre-wrap;
+      }
+
+      .slots {
+        display: grid;
+        gap: 12px;
+      }
+
+      .slot-grid {
+        display: grid;
+        gap: 8px;
+      }
+
+      .slot-button {
+        appearance: none;
+        border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+        background: transparent;
+        color: inherit;
+        border-radius: 14px;
+        padding: 12px;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease, border 120ms ease;
+      }
+
+      .slot-button:hover {
+        background: color-mix(in srgb, currentColor 14%, transparent);
+      }
+
+      .slot-button[data-selected="true"] {
+        border-color: color-mix(in srgb, currentColor 40%, transparent);
+        background: color-mix(in srgb, currentColor 16%, transparent);
+      }
+
+      .slot-button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+
+      .primary {
+        appearance: none;
+        border: none;
+        border-radius: 999px;
+        padding: 10px 18px;
+        background: color-mix(in srgb, currentColor 26%, transparent);
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
+        transition: background 120ms ease;
+      }
+
+      .primary:hover:enabled {
+        background: color-mix(in srgb, currentColor 36%, transparent);
+      }
+
+      .primary:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      .muted {
+        font-size: 13px;
+        color: color-mix(in srgb, currentColor 65%, transparent);
+      }
+
+      .success {
+        padding: 14px;
+        border-radius: 14px;
+        border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+        background: color-mix(in srgb, currentColor 12%, transparent);
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .error {
+        padding: 12px;
+        border-radius: 14px;
+        border: 1px solid color-mix(in srgb, #ff4c4c 40%, transparent);
+        background: color-mix(in srgb, #ff4c4c 14%, transparent);
+        font-size: 14px;
+      }
+
+      @media (max-width: 560px) {
+        header {
+          grid-template-columns: 1fr;
+          justify-items: center;
+          text-align: center;
+        }
+
+        header img {
+          width: 120px;
+          height: 120px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="app"></main>
+
+    <script type="module">
+      const app = document.getElementById("app");
+
+      const state = {
+        providerId: null,
+        slots: [],
+        loadingSlots: false,
+        slotsError: null,
+        selectedSlot: null,
+        booking: null,
+        bookingMessage: null,
+        bookingError: null,
+        bookingInFlight: false,
+        autoRequestedSlots: false
+      };
+
+      function getGlobals() {
+        return window.openai ?? {};
+      }
+
+      function getProvider() {
+        return getGlobals().toolOutput?.provider ?? null;
+      }
+
+      function makeMetaRow(provider) {
+        const rating = `★ ${provider.rating.toFixed(1)}`;
+        const price = `$${provider.price_usd} / session`;
+        return `${provider.city}, ${provider.state} · ${rating} · ${price}`;
+      }
+
+      function resetStateForProvider(providerId) {
+        state.providerId = providerId;
+        state.slots = [];
+        state.loadingSlots = false;
+        state.slotsError = null;
+        state.selectedSlot = null;
+        state.booking = null;
+        state.bookingMessage = null;
+        state.bookingError = null;
+        state.bookingInFlight = false;
+        state.autoRequestedSlots = false;
+      }
+
+      function render() {
+        const provider = getProvider();
+
+        if (!provider) {
+          app.innerHTML = `
+            <section>
+              <h2>Nothing to show yet</h2>
+              <p class="muted">Select a psychiatrist from the list to open their profile.</p>
+            </section>
+          `;
+          return;
+        }
+
+        if (state.providerId !== provider.id) {
+          resetStateForProvider(provider.id);
+        }
+
+        const specialties = provider.specialties
+          .map((specialty) => `<span class="badge">${specialty}</span>`)
+          .join("");
+
+        const modalities = provider.modalities
+          .map((modality) => `<span class="badge">${modality}</span>`)
+          .join("");
+
+        const languages = provider.languages
+          .map((language) => `<span class="badge">${language}</span>`)
+          .join("");
+
+        app.innerHTML = `
+          <header>
+            <img src="${provider.photo_url}" alt="${provider.name}" />
+            <div>
+              <h1>${provider.name}</h1>
+              <p class="meta">${makeMetaRow(provider)}</p>
+              <div class="badge-row">${languages}</div>
+            </div>
+          </header>
+
+          <section>
+            <h2>Specialties &amp; Approach</h2>
+            <div class="badge-row">${specialties}</div>
+            <div class="badge-row" style="margin-top: 12px;">${modalities}</div>
+          </section>
+
+          <section>
+            <h2>About</h2>
+            <p class="bio">${provider.bio}</p>
+          </section>
+
+          <section class="slots">
+            <h2>Choose a time</h2>
+            <div id="slot-region">${renderSlotRegion()}</div>
+            <div id="booking-region">${renderBookingRegion(provider)}</div>
+          </section>
+        `;
+
+        bindSlotHandlers();
+        bindBookingHandler(provider);
+
+        if (!state.autoRequestedSlots) {
+          state.autoRequestedSlots = true;
+          loadSlots(provider.id);
+        }
+      }
+
+      function renderSlotRegion() {
+        if (state.loadingSlots) {
+          return `<p class="muted">Loading availability…</p>`;
+        }
+
+        if (state.slotsError) {
+          return `
+            <div class="error">
+              <strong>Unable to load slots.</strong><br />
+              ${state.slotsError}
+            </div>
+            <div class="actions">
+              <button class="primary" data-action="retry-slots">Retry</button>
+            </div>
+          `;
+        }
+
+        if (state.slots.length === 0) {
+          return `
+            <p class="muted">No open slots in the next week. Try a different provider or adjust the request.</p>
+            <div class="actions">
+              <button class="primary" data-action="retry-slots">Check again</button>
+            </div>
+          `;
+        }
+
+        const buttons = state.slots
+          .map(
+            (slot) => `
+            <button class="slot-button" data-slot="${slot.iso}" data-selected="${state.selectedSlot === slot.iso}">
+              ${slot.label}
+            </button>
+          `
+          )
+          .join("");
+
+        return `
+          <div class="slot-grid">
+            ${buttons}
+          </div>
+          <div class="actions">
+            <button class="primary" data-action="retry-slots">Refresh availability</button>
+            <span class="muted">Slots update hourly.</span>
+          </div>
+        `;
+      }
+
+      function renderBookingRegion(provider) {
+        if (state.booking) {
+          return `
+            <div class="success">
+              <span aria-hidden="true">✅</span>
+              <div>
+                ${state.bookingMessage ?? `Booked ${provider.name}.`}
+                <div class="muted" style="margin-top: 4px;">Confirmation #${state.booking.id.slice(0, 8)}</div>
+              </div>
+            </div>
+          `;
+        }
+
+        const disabled = !state.selectedSlot || state.bookingInFlight;
+        const label = state.bookingInFlight ? "Confirming…" : "Book this slot";
+
+        return `
+          <div class="actions">
+            <button class="primary" data-action="book" ${disabled ? "disabled" : ""}>${label}</button>
+            ${
+              state.selectedSlot
+                ? `<span class="muted">You selected ${formatSelectedSlot()}.</span>`
+                : `<span class="muted">Select a time above to continue.</span>`
+            }
+          </div>
+          ${state.bookingError ? `<div class="error" style="margin-top: 12px;">${state.bookingError}</div>` : ""}
+        `;
+      }
+
+      function formatSelectedSlot() {
+        const slot = state.slots.find((item) => item.iso === state.selectedSlot);
+        return slot ? slot.label : "";
+      }
+
+      function bindSlotHandlers() {
+        const slotRegion = document.getElementById("slot-region");
+        if (!slotRegion) {
+          return;
+        }
+
+        slotRegion.querySelectorAll("[data-action='retry-slots']").forEach((button) => {
+          button.addEventListener("click", async () => {
+            const provider = getProvider();
+            if (!provider) {
+              return;
+            }
+            await loadSlots(provider.id, true);
+          });
+        });
+
+        slotRegion.querySelectorAll(".slot-button").forEach((button) => {
+          button.addEventListener("click", () => {
+            const slotIso = button.dataset.slot;
+            if (!slotIso) {
+              return;
+            }
+
+            if (state.selectedSlot === slotIso) {
+              state.selectedSlot = null;
+            } else {
+              state.selectedSlot = slotIso;
+            }
+            render();
+          });
+        });
+      }
+
+      function bindBookingHandler(provider) {
+        const bookingRegion = document.getElementById("booking-region");
+        if (!bookingRegion) {
+          return;
+        }
+
+        const bookButton = bookingRegion.querySelector("[data-action='book']");
+        if (bookButton) {
+          bookButton.addEventListener("click", async () => {
+            if (!state.selectedSlot) {
+              return;
+            }
+
+            state.bookingError = null;
+            state.bookingInFlight = true;
+            render();
+
+            try {
+              const response = await getGlobals().callTool?.("create_booking", {
+                id: provider.id,
+                slot_iso: state.selectedSlot
+              });
+              const booking = response?.structuredContent?.booking ?? null;
+              const message = response?.structuredContent?.message ?? null;
+              state.booking = booking;
+              state.bookingMessage = message;
+            } catch (error) {
+              console.error("Failed to create booking", error);
+              state.bookingError = error?.message ?? "Something went wrong while booking. Please try again.";
+            } finally {
+              state.bookingInFlight = false;
+              render();
+            }
+          });
+        }
+      }
+
+      async function loadSlots(providerId, force = false) {
+        if (!force && state.loadingSlots) {
+          return;
+        }
+
+        state.loadingSlots = true;
+        state.slotsError = null;
+        render();
+
+        try {
+          const globals = getGlobals();
+          const input = globals.toolInput ?? {};
+          const args = { id: providerId };
+
+          if (typeof input?.days_ahead === "number") {
+            args.days_ahead = input.days_ahead;
+          }
+
+          if (typeof input?.tz === "string" && input.tz.length > 0) {
+            args.tz = input.tz;
+          }
+
+          const response = await globals.callTool?.("list_slots", args);
+          const slots = response?.structuredContent?.slots ?? [];
+          state.slots = slots;
+
+          if (!slots.find((slot) => slot.iso === state.selectedSlot)) {
+            state.selectedSlot = null;
+          }
+        } catch (error) {
+          console.error("Failed to load slots", error);
+          state.slotsError = error?.message ?? "Unable to load availability.";
+        } finally {
+          state.loadingSlots = false;
+          render();
+        }
+      }
+
+      window.addEventListener("openai:set_globals", () => {
+        render();
+      });
+
+      render();
+    </script>
+  </body>
+</html>

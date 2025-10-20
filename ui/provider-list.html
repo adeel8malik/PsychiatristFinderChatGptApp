@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Psychiatrist Finder – Results</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      body {
+        margin: 0;
+        padding: 16px;
+        background: transparent;
+        color: inherit;
+      }
+
+      .header {
+        margin-bottom: 12px;
+      }
+
+      .providers {
+        display: grid;
+        gap: 12px;
+      }
+
+      .card {
+        display: grid;
+        grid-template-columns: 72px 1fr;
+        gap: 12px;
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+      }
+
+      .card img {
+        width: 72px;
+        height: 72px;
+        border-radius: 12px;
+        object-fit: cover;
+      }
+
+      .card h3 {
+        margin: 0 0 4px;
+        font-size: 16px;
+      }
+
+      .meta {
+        margin: 0 0 8px;
+        font-size: 13px;
+        color: color-mix(in srgb, currentColor 65%, transparent);
+      }
+
+      button {
+        appearance: none;
+        border: none;
+        border-radius: 999px;
+        padding: 8px 14px;
+        font: inherit;
+        font-size: 13px;
+        background: color-mix(in srgb, currentColor 14%, transparent);
+        color: inherit;
+        cursor: pointer;
+        transition: background 120ms ease;
+      }
+
+      button:hover:enabled {
+        background: color-mix(in srgb, currentColor 24%, transparent);
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+
+      .empty {
+        padding: 16px;
+        border-radius: 12px;
+        border: 1px dashed color-mix(in srgb, currentColor 18%, transparent);
+        font-size: 14px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <h2 style="margin: 0; font-size: 18px;">Psychiatrists</h2>
+      <p id="result-summary" style="font-size: 13px; margin: 4px 0 0; color: color-mix(in srgb, currentColor 65%, transparent);">
+        Loading search results…
+      </p>
+    </div>
+    <div id="providers" class="providers"></div>
+    <div id="empty-state" class="empty" style="display: none;">No psychiatrists match that search yet.</div>
+
+    <script type="module">
+      const providersContainer = document.getElementById("providers");
+      const summary = document.getElementById("result-summary");
+      const emptyState = document.getElementById("empty-state");
+
+      function getToolOutput() {
+        return window.openai?.toolOutput ?? null;
+      }
+
+      function getProviders() {
+        return getToolOutput()?.providers ?? [];
+      }
+
+      function getInputContext() {
+        const input = window.openai?.toolInput ?? {};
+        const q = input?.q;
+        const city = input?.filters?.city;
+        const price = input?.filters?.price_max;
+
+        const parts = [];
+
+        if (q) {
+          parts.push(`matching “${q}”`);
+        }
+
+        if (city) {
+          parts.push(`in ${city}`);
+        }
+
+        if (typeof price === "number") {
+          parts.push(`under $${price}`);
+        }
+
+        return parts.join(", ");
+      }
+
+      function render() {
+        const providers = getProviders();
+        const context = getInputContext();
+
+        if (providers.length === 0) {
+          providersContainer.innerHTML = "";
+          emptyState.style.display = "block";
+          summary.textContent = context ? `No results ${context}.` : "No psychiatrists found.";
+          return;
+        }
+
+        emptyState.style.display = "none";
+        summary.textContent = context
+          ? `Showing ${providers.length} psychiatrist${providers.length === 1 ? "" : "s"} ${context}.`
+          : `Showing ${providers.length} psychiatrist${providers.length === 1 ? "" : "s"}.`;
+
+        providersContainer.innerHTML = providers
+          .map((provider) => {
+            const specialties = provider.specialties.slice(0, 3).join(" · ");
+            const rating = `★ ${provider.rating.toFixed(1)}`;
+            const price = `$${provider.price_usd} / session`;
+
+            return `
+              <article class="card" data-id="${provider.id}">
+                <img src="${provider.photo_url}" alt="${provider.name}" />
+                <div>
+                  <h3>${provider.name}</h3>
+                  <p class="meta">${provider.city}, ${provider.state} · ${rating} · ${price}</p>
+                  <p style="font-size: 13px; margin: 0 0 8px;">${specialties}</p>
+                  <button data-action="view">View details</button>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+      }
+
+      providersContainer.addEventListener("click", async (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLElement)) {
+          return;
+        }
+
+        if (target.dataset.action !== "view") {
+          return;
+        }
+
+        const card = target.closest("[data-id]");
+        if (!card) {
+          return;
+        }
+
+        const providerId = card.dataset.id;
+        if (!providerId) {
+          return;
+        }
+
+        target.disabled = true;
+        const original = target.textContent;
+        target.textContent = "Opening…";
+
+        try {
+          await window.openai?.requestDisplayMode?.({ mode: "fullscreen" });
+          await window.openai?.callTool?.("get_provider_details", { id: providerId });
+        } catch (error) {
+          console.error("Failed to load provider details", error);
+          target.textContent = "Try again";
+        } finally {
+          target.disabled = false;
+          target.textContent = original;
+        }
+      });
+
+      window.addEventListener("openai:set_globals", () => {
+        render();
+      });
+
+      render();
+    </script>
+  </body>
+</html>
